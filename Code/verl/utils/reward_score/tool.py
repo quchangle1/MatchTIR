@@ -20,6 +20,7 @@ import re
 import json
 import os
 from collections import Counter
+from math import isfinite
 import string
 import numpy as np
 import ot
@@ -196,7 +197,6 @@ def compute_solve_f1(response: str, codes: dict, unsolved_set: dict, solve_rate:
         raise ValueError(f"Unknown split: {split}")
 
 def match_score(list1, list2):
-    """Compute a similarity score considering element frequency, ignoring order."""
     if list1 == list2:
         return 1.0
     
@@ -267,13 +267,6 @@ def compute_toolrl(response: str, codes: dict, unsolved_set: dict, solve_rate: f
 
 
 def preprocess_text(text: str) -> str:
-    """Preprocess text for dataset scoring.
-
-    Processing steps:
-    1. Convert to lowercase
-    2. Remove punctuation marks (.,!?;:'"()[]{}...)
-    3. Strip extra whitespaces
-    """
     text = text.lower()
     
     for punct in string.punctuation:
@@ -332,21 +325,70 @@ def tool_similarity(pred: dict, gt: dict) -> float:
     return score / local_max_possible
 
 def hungarian_assignment(scores_matrix: List[List[float]]) -> List[Optional[int]]:
-    P = len(scores_matrix)
-    G = len(scores_matrix[0]) if P>0 else 0
-    matched_gt = set()
-    assignment = [None]*P
-    pairs = []
-    for i in range(P):
-        for j in range(G):
-            pairs.append((scores_matrix[i][j], i, j))
-    pairs.sort(reverse=True, key=lambda x: x[0])
-    for score, i, j in pairs:
-        if assignment[i] is None and j not in matched_gt:
-            if score > 0:  
+    prediction_count = len(scores_matrix)
+    assignment = [None] * prediction_count
+    if not prediction_count:
+        return assignment
+
+    reference_count = len(scores_matrix[0])
+    if any(len(row) != reference_count for row in scores_matrix):
+        raise ValueError("Expected a rectangular score matrix")
+    if not reference_count:
+        return assignment
+    if any(not isfinite(score) for row in scores_matrix for score in row):
+        raise ValueError("Matching scores must be finite")
+
+    transposed = prediction_count > reference_count
+    costs = [[-max(score, 0.0) for score in row] for row in scores_matrix]
+    if transposed:
+        costs = list(zip(*costs))
+    n_rows, n_cols = len(costs), len(costs[0])
+
+    row_dual = [0.0] * (n_rows + 1)
+    col_dual = [0.0] * (n_cols + 1)
+    row_for_col = [0] * (n_cols + 1)
+    predecessor = [0] * (n_cols + 1)
+    for row in range(1, n_rows + 1):
+        row_for_col[0] = row
+        dist = [float("inf")] * (n_cols + 1)
+        visited = [False] * (n_cols + 1)
+        col = 0
+        while True:
+            visited[col] = True
+            active_row = row_for_col[col]
+            delta = float("inf")
+            next_col = 0
+            for candidate in range(1, n_cols + 1):
+                if visited[candidate]:
+                    continue
+                reduced = costs[active_row - 1][candidate - 1] - row_dual[active_row] - col_dual[candidate]
+                if reduced < dist[candidate]:
+                    dist[candidate] = reduced
+                    predecessor[candidate] = col
+                if dist[candidate] < delta:
+                    delta, next_col = dist[candidate], candidate
+            for candidate in range(n_cols + 1):
+                if visited[candidate]:
+                    row_dual[row_for_col[candidate]] += delta
+                    col_dual[candidate] -= delta
+                else:
+                    dist[candidate] -= delta
+            col = next_col
+            if row_for_col[col] == 0:
+                break
+
+        while col:
+            prev = predecessor[col]
+            row_for_col[col] = row_for_col[prev]
+            col = prev
+
+    for col, row in enumerate(row_for_col[1:]):
+        if row:
+            i, j = (col, row - 1) if transposed else (row - 1, col)
+            if scores_matrix[i][j] > 0.0:
                 assignment[i] = j
-                matched_gt.add(j)
     return assignment
+
 
 def assign_rewards_hungarian(preds: List[dict], gts: List[dict], unmatched_penalty=-0.5):
     P = len(preds)
@@ -391,7 +433,6 @@ def assign_rewards_ot(preds, gts, reg=0.1):
     return rewards
 
 def find_subsequence(full_tokens, sub_tokens):
-    """Return the start index of sub_tokens in full_tokens. If not found, return -1."""
     n, m = len(full_tokens), len(sub_tokens)
     if m == 0:
         return -1
