@@ -307,6 +307,8 @@ class DataParallelPPOActor(BasePPOActor):
         select_keys = ["responses", "input_ids", "attention_mask", "position_ids", "old_log_probs", "advantages"]
         if multi_turn:
             select_keys.append("loss_mask")
+        elif "response_mask" in data.batch:
+            select_keys.append("response_mask")
         if self.config.use_kl_loss:
             select_keys.append("ref_log_prob")
         batch = data.select(batch_keys=select_keys).batch
@@ -351,6 +353,8 @@ class DataParallelPPOActor(BasePPOActor):
                     attention_mask = data["attention_mask"]
                     if multi_turn:
                         response_mask = data["loss_mask"][:, -response_length:]
+                    elif "response_mask" in data:
+                        response_mask = data["response_mask"]
                     else:
                         response_mask = attention_mask[:, -response_length:]
 
