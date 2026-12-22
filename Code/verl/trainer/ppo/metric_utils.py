@@ -108,7 +108,9 @@ def compute_data_metrics(batch: DataProto, use_critic: bool = True) -> Dict[str,
     max_response_length = batch.batch["responses"].shape[-1]
 
     prompt_mask = batch.batch["attention_mask"][:, :-max_response_length].bool()
-    response_mask = batch.batch["attention_mask"][:, -max_response_length:].bool()
+    response_mask = batch.batch.get(
+        "response_mask", batch.batch["attention_mask"][:, -max_response_length:]
+    ).bool()
 
     max_prompt_length = prompt_mask.size(-1)
 
