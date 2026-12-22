@@ -496,7 +496,11 @@ class vLLMRollout(BaseRollout):
         traj_pos_ids = position_ids[..., -1:] + delta_pos
         position_ids = torch.cat([position_ids, traj_pos_ids], dim=-1)
         
-        traj_attention_mask = (type_mask == 1).to(dtype=attention_mask.dtype)
+        response_mask = (type_mask == 1).to(dtype=attention_mask.dtype)
+        traj_attention_mask = (
+            torch.arange(traj_length, device=valid_length.device)[None, :]
+            < valid_length[:, None]
+        ).to(dtype=attention_mask.dtype)
         attention_mask = torch.cat((attention_mask, traj_attention_mask), dim=-1)
         
 
@@ -507,6 +511,7 @@ class vLLMRollout(BaseRollout):
                 "responses": trajectory_tokens, 
                 "input_ids": full_sequence,
                 "attention_mask": attention_mask,
+                "response_mask": response_mask,
                 "position_ids": position_ids,
                 "valid_length": valid_length
             },
